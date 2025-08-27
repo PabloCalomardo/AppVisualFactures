@@ -12,23 +12,56 @@ import ollama
 
 
 class DataManager:
-    def __init__(self):
+    def __init__(self, drive_backend=None):
+        # Si es proporciona un backend de Drive, l'utilitzarem per carregar i desar el registre
+        self.drive_backend = drive_backend
+        self.use_drive = drive_backend is not None
+        # Path local en fallback
         self.csv_path = os.path.join(os.path.dirname(__file__), '../registro_total.csv')
-        self.data = self.load_csv()
+        # Si usem Drive, intentem assegurar l'estructura i descarregar el Registro_usuario.csv
+        if self.use_drive:
+            try:
+                self.drive_backend.ensure_structure()
+                file_info = self.drive_backend.get_registro_file()
+                if file_info:
+                    self.data = self.drive_backend.download_csv_to_df(file_info['id'])
+                else:
+                    # Si no existeix, creem un DataFrame buit amb les columnes esperades
+                    self.data = self._empty_dataframe()
+                    # pujem immediatament un fitxer buit
+                    self.drive_backend.upload_df(self.data, 'Registro_usuario.csv', self.drive_backend.daily_app_folder_id)
+            except Exception as e:
+                st.warning(f"No s'ha pogut inicialitzar Google Drive: {e}. Utilitzant fitxer local com a fallback.")
+                self.use_drive = False
+                self.data = self.load_csv()
+        else:
+            self.data = self.load_csv()
+
+    def _empty_dataframe(self):
+        return pd.DataFrame(columns=[
+            "NumeroFactura", "TipusFactura", "Pagador",
+            "DadesPagador", "AdrecaPagador", "EmailPagador",
+            "Emisor", "DadesEmisor", "AdrecaEmisor", "EmailEmisor",
+            "Data", "Productes", "Imports"
+        ])
 
     def load_csv(self):
         if os.path.exists(self.csv_path):
             return pd.read_csv(self.csv_path)
         else:
-            return pd.DataFrame(columns=[
-                "NumeroFactura", "TipusFactura", "Pagador",
-                "DadesPagador", "AdrecaPagador", "EmailPagador",
-                "Emisor", "DadesEmisor", "AdrecaEmisor", "EmailEmisor",
-                "Data", "Productes", "Imports"
-            ])
+            return self._empty_dataframe()
 
     def save_csv(self):
-        self.data.to_csv(self.csv_path, index=False)
+        # Si estem autenticats amb Drive, pujem el DataFrame al Drive en lloc d'escriure localment
+        if self.use_drive:
+            try:
+                self.drive_backend.upload_df(self.data, 'Registro_usuario.csv', self.drive_backend.daily_app_folder_id)
+            except Exception as e:
+                st.error(f"Error en desar a Google Drive: {e}")
+                # També guardem localment com a fallback
+                self.data.to_csv(self.csv_path, index=False)
+        else:
+            self.data.to_csv(self.csv_path, index=False)
 
     def parse_custom_txt(self, uploaded_file):
         content = uploaded_file.read().decode('utf-8')
